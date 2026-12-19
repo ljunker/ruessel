@@ -56,16 +56,20 @@ struct AddFeedView: View {
                     Section("Gefunden") {
                         TextField("Name", text: $title)
                         LabeledContent("Adresse", value: found.url.absoluteString)
-                        LabeledContent("Artikel", value: found.feed.items.count, format: .number)
-                        Picker("Ordner", selection: $folder) {
-                            Text("Kein Ordner").tag(Folder?.none)
-                            ForEach(folders) { folder in
-                                Text(folder.name).tag(Optional(folder))
+                        if found.feed.isPodcast {
+                            LabeledContent("Podcast-Folgen", value: found.feed.items.count, format: .number)
+                        } else {
+                            LabeledContent("Artikel", value: found.feed.items.count, format: .number)
+                            Picker("Ordner", selection: $folder) {
+                                Text("Kein Ordner").tag(Folder?.none)
+                                ForEach(folders) { folder in
+                                    Text(folder.name).tag(Optional(folder))
+                                }
                             }
                         }
                     }
                     if let latest = found.feed.items.first {
-                        Section("Neuester Artikel") {
+                        Section(found.feed.isPodcast ? "Neueste Folge" : "Neuester Artikel") {
                             Text(latest.title)
                         }
                     }
@@ -116,7 +120,8 @@ struct AddFeedView: View {
     private func subscribe() async {
         guard let found else { return }
         dismiss()
-        await app.subscribe(url: found.url, parsed: found.feed, title: title, folder: folder)
+        await app.subscribe(url: found.url, parsed: found.feed, title: title,
+                            folder: found.feed.isPodcast ? nil : folder)
     }
 
 }

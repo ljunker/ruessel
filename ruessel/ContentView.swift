@@ -6,25 +6,55 @@ struct ContentView: View {
     @Environment(AppModel.self) private var app
     @State private var selection: SidebarItem? = .all
     @State private var selectedArticle: Article?
+    @State private var selectedEpisode: Episode?
     @AppStorage("didOnboard") private var didOnboard = false
+    @AppStorage(ArticleListPosition.storageKey) private var listPosition = ArticleListPosition.leading
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    /// Article list to the right of the reader – only in regular width, so compact
+    /// layouts keep collapsing into a navigation stack.
+    private var showsListOnTrailingSide: Bool {
+        #if os(iOS)
+        listPosition == .trailing && horizontalSizeClass == .regular
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
-        NavigationSplitView {
-            SidebarView(selection: $selection)
-        } content: {
-            if let selection {
-                ArticleListView(selection: selection, selectedArticle: $selectedArticle)
+        Group {
+            if showsListOnTrailingSide {
+                // NavigationSplitView can't reorder columns, so the reader goes into
+                // the (wide) content column and the list into the detail column.
+                NavigationSplitView {
+                    SidebarView(selection: $selection)
+                } content: {
+                    readerColumn
+                        .navigationSplitViewColumnWidth(min: 400, ideal: 2000, max: 2000)
+                } detail: {
+                    articleListColumn
+                }
             } else {
-                MascotMessageView(title: "Wähle links eine Liste aus")
-            }
-        } detail: {
-            if let selectedArticle {
-                ReaderView(article: selectedArticle)
-            } else {
-                NoArticleView()
+                NavigationSplitView {
+                    SidebarView(selection: $selection)
+                } content: {
+                    articleListColumn
+                } detail: {
+                    readerColumn
+                }
             }
         }
-        .onChange(of: selection) { selectedArticle = nil }
+        .safeAreaInset(edge: .bottom) {
+            if let current = app.player.current {
+                MiniPlayerView(episode: current) { show(current) }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.default, value: app.player.current?.key)
+        .onChange(of: selection) {
+            selectedArticle = nil
+            selectedEpisode = nil
+        }
         .sheet(isPresented: Binding(get: { !didOnboard }, set: { if !$0 { didOnboard = true } })) {
             OnboardingView { didOnboard = true }
         }
@@ -35,6 +65,40 @@ struct ContentView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(app.lastErrorMessage ?? "")
+        }
+    }
+
+    /// Opens the episode shown in the mini player.
+    private func show(_ episode: Episode) {
+        if !(selection?.isPodcast ?? false) {
+            selection = .podcasts
+        }
+        // Selecting after the selection change, which resets the selected episode.
+        Task { selectedEpisode = episode }
+    }
+
+    @ViewBuilder private var articleListColumn: some View {
+        if let selection, selection.isPodcast {
+            EpisodeListView(selection: selection, selectedEpisode: $selectedEpisode)
+        } else if let selection {
+            ArticleListView(selection: selection, selectedArticle: $selectedArticle)
+        } else {
+            MascotMessageView(title: "Wähle links eine Liste aus")
+        }
+    }
+
+    @ViewBuilder private var readerColumn: some View {
+        if selection?.isPodcast ?? false {
+            if let selectedEpisode {
+                EpisodeDetailView(episode: selectedEpisode)
+            } else {
+                MascotMessageView(title: "Wähle eine Folge",
+                                  message: "Lade sie herunter und Rüssel merkt sich, wo du pausiert hast.")
+            }
+        } else if let selectedArticle {
+            ReaderView(article: selectedArticle)
+        } else {
+            NoArticleView()
         }
     }
 }

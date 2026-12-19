@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import SwiftData
 @testable import ruessel
 
 @Suite("Feed-Parser")
@@ -212,5 +213,152 @@ struct OPMLTests {
         #expect(entries.count == 2)
         #expect(entries[0].folder == "Blogs")
         #expect(entries[1].folder == nil)
+    }
+}
+
+@Suite("Podcasts")
+struct PodcastTests {
+    /// Trimmed excerpt of https://ct-uplink.podigee.io/feed/mp3 (duration in seconds, channel cover).
+    static let ctUplink = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+      <channel>
+        <title>c’t uplink - der Podcast aus Nerdistan</title>
+        <atom:link href="https://ct-uplink.podigee.io/feed/mp3" rel="self"/>
+        <link>https://www.heise.de/thema/ct-uplink</link>
+        <itunes:image href="https://images.podigee-cdn.net/cover.jpg"/>
+        <itunes:owner><itunes:name>c’t Magazin</itunes:name><itunes:email>podcasts@heise.de</itunes:email></itunes:owner>
+        <podcast:guid>206be2cd-219c-5363-bf2a-0414dce3071b</podcast:guid>
+        <item>
+          <title>Der optimale Selbstbau-PC – trotz Speicherkrise | c’t uplink</title>
+          <itunes:title>Der optimale Selbstbau-PC – trotz Speicherkrise | c’t uplink</itunes:title>
+          <pubDate>Sat, 19 Dec 2026 05:30:00 +0000</pubDate>
+          <link>https://ct-uplink.podigee.io/684-der-optimale-selbstbau-pc</link>
+          <guid isPermaLink="false">feaf326331cdb2b694d2e211d0887f95</guid>
+          <description>Wer einen Selbstbau-PC hat, kommt besser durch die Hardwarekrise.</description>
+          <itunes:author>c’t Magazin</itunes:author>
+          <enclosure url="https://audio.podigee-cdn.net/2682642-m-abc.mp3?source=feed" type="audio/mpeg" length="29729606"/>
+          <itunes:duration>2107</itunes:duration>
+          <podcast:transcript url="https://main.podigee-cdn.net/t.vtt" type="text/vtt"/>
+        </item>
+      </channel>
+    </rss>
+    """
+
+    /// Trimmed excerpt of https://eigenpod.de/feed/mp3/ (hh:mm:ss, episode cover, chapters).
+    static let eigenraum = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:podcast="https://podcastindex.org/namespace/1.0" xmlns:psc="http://podlove.org/simple-chapters" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+      <channel>
+        <title>Eigenraum</title>
+        <link>https://eigenpod.de</link>
+        <podcast:person img="https://eigenpod.de/tom.jpg">Thomas Kahle</podcast:person>
+        <itunes:image href="https://eigenpod.de/cover.png"/>
+        <item>
+          <title>EIG066 Natürliche Intelligenz (mit Johannes)</title>
+          <link>https://eigenpod.de/eig066-natuerliche-intelligenz-mit-johannes/</link>
+          <pubDate>Fri, 30 Oct 2026 19:47:41 +0000</pubDate>
+          <guid isPermaLink="false">1c2e13be-6a6d-443a-bd3b-b40576194529</guid>
+          <atom:link rel="http://podlove.org/deep-link" href="https://eigenpod.de/eig066/#" />
+          <description><![CDATA[Heute spreche ich mit Johannes Lederer.]]></description>
+          <enclosure url="https://eigenpod.de/podlove/file/247/s/feed/c/mp3/EIG066.mp3" length="113408249" type="audio/mpeg"/>
+          <itunes:duration>01:54:12</itunes:duration>
+          <itunes:image href="https://eigenpod.de/cover-gast.png"/>
+          <psc:chapters version="1.2">
+            <psc:chapter start="00:00:00.000" title="Intro"/>
+          </psc:chapters>
+          <podcast:person img="https://eigenpod.de/tom.jpg">Thomas Kahle</podcast:person>
+          <content:encoded><![CDATA[<p>Heute spreche ich mit Johannes.</p><ul><li>Lean</li></ul>]]></content:encoded>
+        </item>
+      </channel>
+    </rss>
+    """
+
+    @Test func parsesCtUplink() throws {
+        let feed = try FeedParser.parse(Data(Self.ctUplink.utf8))
+        #expect(feed.isPodcast)
+        #expect(feed.imageURL == "https://images.podigee-cdn.net/cover.jpg")
+        let episode = try #require(feed.items.first)
+        #expect(episode.title == "Der optimale Selbstbau-PC – trotz Speicherkrise | c’t uplink")
+        #expect(episode.audioURL == "https://audio.podigee-cdn.net/2682642-m-abc.mp3?source=feed")
+        #expect(episode.audioType == "audio/mpeg")
+        #expect(episode.duration == 2107)
+        #expect(episode.imageURL == nil)
+    }
+
+    @Test func parsesEigenraum() throws {
+        let feed = try FeedParser.parse(Data(Self.eigenraum.utf8))
+        #expect(feed.isPodcast)
+        #expect(feed.title == "Eigenraum")
+        #expect(feed.siteURL == "https://eigenpod.de")
+        #expect(feed.imageURL == "https://eigenpod.de/cover.png")
+        let episode = try #require(feed.items.first)
+        #expect(episode.title == "EIG066 Natürliche Intelligenz (mit Johannes)")
+        #expect(episode.link == "https://eigenpod.de/eig066-natuerliche-intelligenz-mit-johannes/")
+        #expect(episode.audioURL == "https://eigenpod.de/podlove/file/247/s/feed/c/mp3/EIG066.mp3")
+        #expect(episode.duration == 6852.0)
+        #expect(episode.imageURL == "https://eigenpod.de/cover-gast.png")
+        #expect(episode.author == nil)
+    }
+
+    @Test func regularFeedIsNoPodcast() throws {
+        let xml = """
+        <rss version="2.0"><channel><title>Blog</title>
+          <item><title>A</title><enclosure url="https://example.com/a.jpg" type="image/jpeg"/></item>
+          <item><title>B</title></item>
+        </channel></rss>
+        """
+        let feed = try FeedParser.parse(Data(xml.utf8))
+        #expect(!feed.isPodcast)
+        #expect(feed.items.first?.audioURL == nil)
+        #expect(feed.items.first?.imageURL == "https://example.com/a.jpg")
+    }
+
+    @Test(arguments: [
+        ("2107", 2107.0), ("45:10", 2710.0), ("01:54:12", 6852.0), ("3600.5", 3600.5),
+    ])
+    func parsesDurations(input: String, expected: Double) {
+        #expect(DurationParser.parse(input) == expected)
+    }
+
+    @Test func rejectsInvalidDurations() {
+        #expect(DurationParser.parse("") == nil)
+        #expect(DurationParser.parse("abc") == nil)
+        #expect(DurationParser.parse("1:2:3:4") == nil)
+    }
+
+    @Test func showNotesKeepParagraphs() {
+        #expect(ShowNotes.text(from: "<p>Eins &amp; zwei</p><ul><li>Lean</li><li>KI</li></ul>")
+                == "Eins & zwei\n\n• Lean\n\n• KI")
+    }
+
+    @MainActor @Test func positionIsStoredAndSynced() throws {
+        let container = try ModelContainer.ruessel(inMemory: true)
+        let context = container.mainContext
+        let episode = Episode(key: "k1", feedURL: "https://eigenpod.de/feed/mp3/", feedTitle: "Eigenraum",
+                              title: "EIG066", link: nil, summary: nil, notesHTML: nil,
+                              audioURL: "https://eigenpod.de/EIG066.mp3", audioType: "audio/mpeg",
+                              duration: 6852, imageURL: nil, published: .now)
+        context.insert(episode)
+
+        context.updateState(of: episode, position: 754)
+        try context.save()
+        #expect(episode.position == 754)
+        #expect(episode.isInProgress)
+        let state = try #require(try context.fetch(FetchDescriptor<EpisodeState>()).first)
+        #expect(state.episodeKey == "k1")
+        #expect(state.position == 754)
+
+        context.updateState(of: episode, played: true)
+        #expect(episode.position == 0)
+        #expect(state.isPlayed)
+        #expect(try context.fetchCount(FetchDescriptor<EpisodeState>()) == 1)
+    }
+
+    @Test func fileNameKeepsExtension() throws {
+        let mp3 = try #require(URL(string: "https://audio.podigee-cdn.net/2682642-m-abc.mp3?source=feed"))
+        #expect(EpisodeFiles.fileName(key: "k", audioURL: mp3, mimeType: "audio/mpeg") == "k.mp3")
+        let noExt = try #require(URL(string: "https://example.com/download/247"))
+        #expect(EpisodeFiles.fileName(key: "k", audioURL: noExt, mimeType: "audio/x-m4a") == "k.m4a")
     }
 }

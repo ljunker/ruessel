@@ -3,9 +3,9 @@ import SwiftData
 
 extension ModelContainer {
     /// Models that will be synchronized via iCloud once sync is enabled.
-    static let syncedModels: [any PersistentModel.Type] = [Folder.self, Feed.self, ArticleState.self]
+    static let syncedModels: [any PersistentModel.Type] = [Folder.self, Feed.self, ArticleState.self, EpisodeState.self]
     /// Models that are cached locally on each device only.
-    static let localModels: [any PersistentModel.Type] = [Article.self]
+    static let localModels: [any PersistentModel.Type] = [Article.self, Episode.self]
 
     /// Creates the app's container with two stores: a "Cloud" store for subscriptions
     /// and article states, and a local-only "Cache" store for article contents.

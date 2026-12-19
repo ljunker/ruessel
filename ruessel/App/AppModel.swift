@@ -9,6 +9,16 @@ enum SidebarItem: Hashable {
     case starred
     case folder(PersistentIdentifier)
     case feed(PersistentIdentifier)
+    /// All podcast episodes.
+    case podcasts
+    case podcast(PersistentIdentifier)
+
+    var isPodcast: Bool {
+        switch self {
+        case .podcasts, .podcast: true
+        default: false
+        }
+    }
 }
 
 /// App-wide state: refreshing, subscribing and OPML import/export.
@@ -16,6 +26,8 @@ enum SidebarItem: Hashable {
 final class AppModel {
     let container: ModelContainer
     private let refresher: FeedRefresher
+    let downloads = EpisodeDownloader()
+    let player: AudioPlayer
 
     private(set) var isRefreshing = false
     var lastErrorMessage: String?
@@ -25,6 +37,7 @@ final class AppModel {
     init(container: ModelContainer) {
         self.container = container
         self.refresher = FeedRefresher(modelContainer: container)
+        self.player = AudioPlayer(context: container.mainContext)
     }
 
     private var context: ModelContext { container.mainContext }
@@ -58,6 +71,8 @@ final class AppModel {
         let name = (title?.isEmpty == false ? title : nil) ?? parsed.title
         let feed = Feed(url: url.absoluteString, title: name, siteURL: parsed.siteURL, folder: folder)
         feed.feedDescription = parsed.description
+        feed.isPodcast = parsed.isPodcast
+        feed.imageURL = parsed.imageURL
         context.insert(feed)
         try? context.save()
         await refresh(onlyFeedURL: feed.url)
@@ -68,6 +83,13 @@ final class AppModel {
         let url = feed.url
         context.delete(feed)
         try? context.delete(model: Article.self, where: #Predicate { $0.feedURL == url && !$0.isStarred })
+        let episodes = (try? context.fetch(FetchDescriptor<Episode>(predicate: #Predicate { $0.feedURL == url }))) ?? []
+        for episode in episodes {
+            if player.current?.key == episode.key { player.stop() }
+            downloads.cancel(episode.key)
+            EpisodeFiles.remove(episode.localFileName)
+            context.delete(episode)
+        }
         try? context.save()
     }
 
@@ -135,6 +157,26 @@ extension ModelContext {
             }()
         state.isRead = article.isRead
         state.isStarred = article.isStarred
+        state.updatedAt = .now
+    }
+
+    /// Updates playback position / played flag on the cached episode and its synced `EpisodeState`.
+    func updateState(of episode: Episode, position: Double? = nil, played: Bool? = nil) {
+        if let position { episode.position = position }
+        if let played {
+            episode.isPlayed = played
+            if played { episode.position = 0 }
+        }
+
+        let key = episode.key
+        let state = (try? fetch(FetchDescriptor<EpisodeState>(predicate: #Predicate { $0.episodeKey == key })))?.first
+            ?? {
+                let created = EpisodeState(episodeKey: key)
+                insert(created)
+                return created
+            }()
+        state.position = episode.position
+        state.isPlayed = episode.isPlayed
         state.updatedAt = .now
     }
 

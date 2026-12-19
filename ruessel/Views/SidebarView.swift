@@ -7,7 +7,8 @@ struct SidebarView: View {
     @Environment(\.modelContext) private var context
 
     @Query(sort: \Folder.sortIndex) private var folders: [Folder]
-    @Query(sort: \Feed.title) private var feeds: [Feed]
+    @Query(sort: \Feed.title) private var allFeeds: [Feed]
+    @Query(filter: #Predicate<Episode> { $0.position > 0 && !$0.isPlayed }) private var startedEpisodes: [Episode]
     @Query(filter: #Predicate<Article> { !$0.isRead }) private var unreadArticles: [Article]
     @Query(filter: #Predicate<Article> { $0.isStarred }) private var starredArticles: [Article]
 
@@ -17,6 +18,10 @@ struct SidebarView: View {
     @State private var renamingFolder: Folder?
     @State private var renamingFeed: Feed?
     @State private var renameText = ""
+
+    /// Regular (non-podcast) feeds.
+    private var feeds: [Feed] { allFeeds.filter { !$0.isPodcast } }
+    private var podcasts: [Feed] { allFeeds.filter(\.isPodcast) }
 
     var body: some View {
         @Bindable var app = app
@@ -60,13 +65,25 @@ struct SidebarView: View {
                     feedRow(feed, unread: unread[feed.url] ?? 0)
                 }
             }
+
+            if !podcasts.isEmpty {
+                let started = Dictionary(grouping: startedEpisodes, by: \.feedURL).mapValues(\.count)
+                Section("Podcasts") {
+                    Label("Alle Folgen", systemImage: "headphones")
+                        .badge(startedEpisodes.count)
+                        .tag(SidebarItem.podcasts)
+                    ForEach(podcasts) { podcast in
+                        feedRow(podcast, unread: started[podcast.url] ?? 0)
+                    }
+                }
+            }
         }
         .navigationTitle("Rüssel")
         #if os(macOS)
         .navigationSplitViewColumnWidth(min: 200, ideal: 240)
         #endif
         .overlay {
-            if feeds.isEmpty {
+            if allFeeds.isEmpty {
                 MascotMessageView(title: "Noch keine Feeds",
                                   message: "Füttere Rüssel mit deinem ersten Feed.")
             }
@@ -112,20 +129,24 @@ struct SidebarView: View {
         }
     }
 
-    private func feedRow(_ feed: Feed, unread: Int) -> some View {
-        FeedLabel(feed: feed)
-            .badge(unread)
-            .tag(SidebarItem.feed(feed.persistentModelID))
+    /// `badge` is the unread count for feeds and the number of started episodes for podcasts.
+    private func feedRow(_ feed: Feed, unread badge: Int) -> some View {
+        let item = feed.isPodcast ? SidebarItem.podcast(feed.persistentModelID) : .feed(feed.persistentModelID)
+        return FeedLabel(feed: feed)
+            .badge(badge)
+            .tag(item)
             .draggable(feed.url)
             .contextMenu {
                 Button("Umbenennen …", systemImage: "pencil") {
                     renameText = feed.title
                     renamingFeed = feed
                 }
-                Menu("In Ordner verschieben", systemImage: "folder") {
-                    Button("Kein Ordner") { feed.folder = nil }
-                    ForEach(folders) { folder in
-                        Button(folder.name) { feed.folder = folder }
+                if !feed.isPodcast {
+                    Menu("In Ordner verschieben", systemImage: "folder") {
+                        Button("Kein Ordner") { feed.folder = nil }
+                        ForEach(folders) { folder in
+                            Button(folder.name) { feed.folder = folder }
+                        }
                     }
                 }
                 Button("Aktualisieren", systemImage: "arrow.clockwise") {
@@ -136,7 +157,7 @@ struct SidebarView: View {
                 }
                 Divider()
                 Button("Abo beenden", systemImage: "trash", role: .destructive) {
-                    if selection == .feed(feed.persistentModelID) { selection = .all }
+                    if selection == item { selection = .all }
                     app.unsubscribe(feed)
                 }
             }
@@ -188,10 +209,11 @@ struct FeedLabel: View {
             Text(feed.displayTitle)
                 .lineLimit(1)
         } icon: {
-            AsyncImage(url: feed.iconURL) { image in
+            AsyncImage(url: feed.isPodcast ? (feed.imageURL.flatMap(URL.init(string:)) ?? feed.iconURL) : feed.iconURL) { image in
                 image.resizable().scaledToFit()
             } placeholder: {
-                Image(systemName: feed.lastError == nil ? "dot.radiowaves.up.forward" : "exclamationmark.triangle")
+                Image(systemName: feed.lastError != nil ? "exclamationmark.triangle"
+                      : feed.isPodcast ? "mic" : "dot.radiowaves.up.forward")
                     .foregroundStyle(feed.lastError == nil ? Color.accentColor : .orange)
             }
             .frame(width: 16, height: 16)

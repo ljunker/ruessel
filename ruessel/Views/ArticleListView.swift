@@ -41,6 +41,7 @@ struct ArticleListView: View {
         case .all, .unread, .starred: nil
         case .feed(let id): feeds.first { $0.persistentModelID == id }.map { [$0.url] } ?? []
         case .folder(let id): feeds.filter { $0.folder?.persistentModelID == id }.map(\.url)
+        case .podcasts, .podcast: [] // Podcasts are shown by `EpisodeListView`.
         }
     }
 
@@ -51,6 +52,7 @@ struct ArticleListView: View {
         case .starred: "Gemerkt"
         case .feed(let id): feeds.first { $0.persistentModelID == id }?.displayTitle ?? "Feed"
         case .folder(let id): folders.first { $0.persistentModelID == id }?.name ?? "Ordner"
+        case .podcasts, .podcast: "Podcasts"
         }
     }
 }

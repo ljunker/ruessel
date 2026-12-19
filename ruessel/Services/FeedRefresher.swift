@@ -19,6 +19,7 @@ actor FeedRefresher {
         let id: PersistentIdentifier
         let url: String
         let title: String
+        let isPodcast: Bool
     }
 
     /// Refreshes all feeds, or only the feed with the given URL.
@@ -30,7 +31,7 @@ actor FeedRefresher {
             if let onlyFeedURL {
                 descriptor.predicate = #Predicate { $0.url == onlyFeedURL }
             }
-            feeds = try modelContext.fetch(descriptor).map { FeedRef(id: $0.persistentModelID, url: $0.url, title: $0.title) }
+            feeds = try modelContext.fetch(descriptor).map { FeedRef(id: $0.persistentModelID, url: $0.url, title: $0.title, isPodcast: $0.isPodcast) }
         } catch {
             return Result()
         }
@@ -68,16 +69,26 @@ actor FeedRefresher {
         return result
     }
 
-    /// Inserts articles that are not cached yet. Returns the number of new articles.
+    /// Inserts articles (or podcast episodes) that are not cached yet. Returns the number of new items.
     private func store(_ parsed: ParsedFeed, for ref: FeedRef) -> Int {
         let feedURL = ref.url
+        var isPodcast = ref.isPodcast
         if let feed = modelContext.model(for: ref.id) as? Feed {
             if feed.title.isEmpty, !parsed.title.isEmpty { feed.title = parsed.title }
             if feed.siteURL == nil { feed.siteURL = parsed.siteURL }
+            if let image = parsed.imageURL { feed.imageURL = image }
+            // Detect podcasts on the first refresh (covers OPML imports).
+            if feed.lastRefreshed == nil, !feed.isPodcast, parsed.isPodcast {
+                feed.isPodcast = true
+                isPodcast = true
+            }
             feed.lastRefreshed = .now
             feed.lastError = nil
         }
         let feedTitle = parsed.title.isEmpty ? ref.title : (ref.title.isEmpty ? parsed.title : ref.title)
+        if isPodcast {
+            return storeEpisodes(parsed, feedURL: feedURL, feedTitle: feedTitle)
+        }
 
         let existing = (try? modelContext.fetch(FetchDescriptor<Article>(predicate: #Predicate { $0.feedURL == feedURL }))) ?? []
         var knownKeys = Set(existing.map(\.key))
@@ -106,15 +117,40 @@ actor FeedRefresher {
         return inserted
     }
 
+    /// Inserts episodes that are not cached yet. Podcasts keep their whole archive,
+    /// so there is no age cutoff here.
+    private func storeEpisodes(_ parsed: ParsedFeed, feedURL: String, feedTitle: String) -> Int {
+        let existing = (try? modelContext.fetch(FetchDescriptor<Episode>(predicate: #Predicate { $0.feedURL == feedURL }))) ?? []
+        var knownKeys = Set(existing.map(\.key))
+        var inserted = 0
+        for item in parsed.items {
+            guard let audioURL = item.audioURL else { continue }
+            let key = item.key(feedURL: feedURL)
+            guard !knownKeys.contains(key) else { continue }
+            knownKeys.insert(key)
+            let notes = item.contentHTML ?? item.summary
+            let episode = Episode(
+                key: key, feedURL: feedURL, feedTitle: feedTitle, title: item.title, link: item.link,
+                summary: item.summary.map(HTMLText.plain), notesHTML: notes,
+                audioURL: audioURL, audioType: item.audioType, duration: item.duration,
+                imageURL: item.imageURL ?? parsed.imageURL, published: min(item.published ?? .now, .now)
+            )
+            modelContext.insert(episode)
+            inserted += 1
+        }
+        return inserted
+    }
+
     private func markFailed(_ ref: FeedRef, error: any Error) {
         guard let feed = modelContext.model(for: ref.id) as? Feed else { return }
         feed.lastError = error.localizedDescription
         feed.lastRefreshed = .now
     }
 
-    /// Mirrors read/starred states (possibly synced from other devices) onto cached articles.
+    /// Mirrors read/starred and playback states (possibly synced from other devices) onto cached items.
     func applyStates() {
         defer { if modelContext.hasChanges { try? modelContext.save() } }
+        applyEpisodeStates()
         guard let states = try? modelContext.fetch(FetchDescriptor<ArticleState>()),
               let articles = try? modelContext.fetch(FetchDescriptor<Article>()) else { return }
         let byKey = Dictionary(states.map { ($0.articleKey, $0) }, uniquingKeysWith: { a, b in
@@ -127,7 +163,21 @@ actor FeedRefresher {
         }
     }
 
+    private func applyEpisodeStates() {
+        guard let states = try? modelContext.fetch(FetchDescriptor<EpisodeState>()), !states.isEmpty,
+              let episodes = try? modelContext.fetch(FetchDescriptor<Episode>()) else { return }
+        let byKey = Dictionary(states.map { ($0.episodeKey, $0) }, uniquingKeysWith: { a, b in
+            a.updatedAt >= b.updatedAt ? a : b
+        })
+        for episode in episodes {
+            guard let state = byKey[episode.key] else { continue }
+            if episode.position != state.position { episode.position = state.position }
+            if episode.isPlayed != state.isPlayed { episode.isPlayed = state.isPlayed }
+        }
+    }
+
     /// Removes old articles, articles of unsubscribed feeds and stale states.
+    /// Episodes are only removed (with their files) once their podcast is unsubscribed.
     private func prune() {
         let cutoff = Date.now.addingTimeInterval(-Self.retention)
         let subscribed = Set(((try? modelContext.fetch(FetchDescriptor<Feed>())) ?? []).map(\.url))
@@ -139,6 +189,11 @@ actor FeedRefresher {
                 let keep = isSubscribed && (article.published >= cutoff || index < Self.minimumPerFeed)
                 if !keep { modelContext.delete(article) }
             }
+        }
+        let episodes = (try? modelContext.fetch(FetchDescriptor<Episode>())) ?? []
+        for episode in episodes where !subscribed.contains(episode.feedURL) {
+            EpisodeFiles.remove(episode.localFileName)
+            modelContext.delete(episode)
         }
         let stateCutoff = Date.now.addingTimeInterval(-Self.retention * 2)
         try? modelContext.delete(model: ArticleState.self, where: #Predicate {
