@@ -30,6 +30,10 @@ final class Feed {
     var lastRefreshed: Date?
     var lastError: String?
     var folder: Folder?
+    /// `true` for podcast feeds; their items are stored as `Episode`s instead of `Article`s.
+    var isPodcast: Bool = false
+    /// Cover image (podcasts).
+    var imageURL: String?
 
     init(url: String, title: String, siteURL: String? = nil, folder: Folder? = nil) {
         self.url = url
@@ -65,7 +69,72 @@ final class ArticleState {
     }
 }
 
+/// Playback state of a podcast episode, keyed by the episode key so it can be
+/// synchronized independently of the (local-only) episode cache.
+@Model
+final class EpisodeState {
+    var episodeKey: String = ""
+    /// Playback position in seconds.
+    var position: Double = 0
+    var isPlayed: Bool = false
+    var updatedAt: Date = Date.now
+
+    init(episodeKey: String) {
+        self.episodeKey = episodeKey
+    }
+}
+
 // MARK: - Local cache
+
+/// A cached podcast episode. Lives only on this device, as does the downloaded audio file.
+/// `position` and `isPlayed` are mirrored from `EpisodeState`.
+@Model
+final class Episode {
+    #Index<Episode>([\.key], [\.feedURL], [\.published])
+
+    var key: String = ""
+    var feedURL: String = ""
+    var feedTitle: String = ""
+    var title: String = ""
+    var link: String?
+    var summary: String?
+    var notesHTML: String?
+    var audioURL: String = ""
+    var audioType: String?
+    /// Duration in seconds as announced by the feed (or measured during playback).
+    var duration: Double?
+    var imageURL: String?
+    var published: Date = Date.now
+    /// File name inside `EpisodeDownloader.directory`, set once downloaded.
+    var localFileName: String?
+    var position: Double = 0
+    var isPlayed: Bool = false
+
+    init(key: String, feedURL: String, feedTitle: String, title: String, link: String?,
+         summary: String?, notesHTML: String?, audioURL: String, audioType: String?,
+         duration: Double?, imageURL: String?, published: Date) {
+        self.key = key
+        self.feedURL = feedURL
+        self.feedTitle = feedTitle
+        self.title = title
+        self.link = link
+        self.summary = summary
+        self.notesHTML = notesHTML
+        self.audioURL = audioURL
+        self.audioType = audioType
+        self.duration = duration
+        self.imageURL = imageURL
+        self.published = published
+    }
+
+    var isDownloaded: Bool { localFileName != nil }
+    var isInProgress: Bool { !isPlayed && position > 0 }
+
+    /// Seconds left, if the duration is known.
+    var remaining: Double? {
+        duration.map { max($0 - position, 0) }
+    }
+}
 
 /// A cached article. Lives only on this device; can always be re-fetched.
 /// The read/starred flags are mirrored from `ArticleState` so lists can filter cheaply.

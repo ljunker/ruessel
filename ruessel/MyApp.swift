@@ -34,6 +34,7 @@ import BackgroundTasks
             case .active:
                 Task { await app.applySyncedStates() }
             case .background:
+                app.player.savePosition()
                 Self.scheduleBackgroundRefresh()
             default:
                 break

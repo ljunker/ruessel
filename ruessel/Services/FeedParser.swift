@@ -8,7 +8,15 @@ nonisolated struct ParsedFeed: Sendable, Equatable {
     var title: String
     var siteURL: String?
     var description: String?
+    /// Cover image (`itunes:image` or RSS `<image>`).
+    var imageURL: String?
     var items: [ParsedItem]
+
+    /// A feed counts as podcast when most of its items carry an audio enclosure.
+    var isPodcast: Bool {
+        let audio = items.count { $0.audioURL != nil }
+        return audio > 0 && audio * 2 >= items.count
+    }
 }
 
 nonisolated struct ParsedItem: Sendable, Equatable {
@@ -20,6 +28,11 @@ nonisolated struct ParsedItem: Sendable, Equatable {
     var contentHTML: String?
     var imageURL: String?
     var published: Date?
+    /// Audio enclosure (podcast episodes).
+    var audioURL: String?
+    var audioType: String?
+    /// Duration in seconds (`itunes:duration`).
+    var duration: Double?
 
     /// A stable key identifying this item across refreshes and devices.
     func key(feedURL: String) -> String {
@@ -85,6 +98,13 @@ private nonisolated enum JSONFeedParser {
         var date_published: String?
         var authors: [Author]?
         var author: Author?
+        var attachments: [Attachment]?
+    }
+
+    struct Attachment: Decodable {
+        var url: String?
+        var mime_type: String?
+        var duration_in_seconds: Double?
     }
 
     struct Author: Decodable {
@@ -99,7 +119,8 @@ private nonisolated enum JSONFeedParser {
             throw FeedParserError.unsupportedFormat
         }
         let items = (doc.items ?? []).map { item in
-            ParsedItem(
+            let audio = item.attachments?.first { AudioEnclosure.isAudio(type: $0.mime_type, url: $0.url) }
+            return ParsedItem(
                 id: item.id,
                 title: item.title ?? (item.summary ?? item.content_text).map { String($0.prefix(80)) } ?? "Ohne Titel",
                 link: item.url,
@@ -107,7 +128,10 @@ private nonisolated enum JSONFeedParser {
                 summary: item.summary ?? item.content_text.map { String($0.prefix(300)) },
                 contentHTML: item.content_html ?? item.content_text.map(HTMLText.escape),
                 imageURL: item.image,
-                published: item.date_published.flatMap(DateParser.parse)
+                published: item.date_published.flatMap(DateParser.parse),
+                audioURL: audio?.url,
+                audioType: audio?.mime_type,
+                duration: audio?.duration_in_seconds
             )
         }
         return ParsedFeed(title: doc.title ?? "", siteURL: doc.home_page_url,
@@ -160,6 +184,18 @@ private nonisolated final class XMLFeedParser: NSObject, XMLParserDelegate {
                 if current?.link == nil { current?.link = href }
             } else if feed.siteURL == nil {
                 feed.siteURL = href
+            }
+        case "enclosure" where current != nil && current?.audioURL == nil
+                && AudioEnclosure.isAudio(type: attributes["type"], url: attributes["url"]):
+            current?.audioURL = attributes["url"]
+            current?.audioType = attributes["type"]
+        case "itunes:image":
+            guard let href = attributes["href"], !href.isEmpty else { break }
+            if current != nil {
+                // Episode artwork takes precedence over images found in the content.
+                current?.imageURL = href
+            } else if stack.dropLast().last == "channel" {
+                feed.imageURL = href
             }
         case "enclosure", "media:content", "media:thumbnail":
             if let url = attributes["url"], current?.imageURL == nil {
@@ -216,6 +252,8 @@ private nonisolated final class XMLFeedParser: NSObject, XMLParserDelegate {
                 current?.contentHTML = value
             case "author", "dc:creator", "name":
                 if current?.author == nil { current?.author = value }
+            case "itunes:duration":
+                current?.duration = DurationParser.parse(value)
             case "pubdate", "published", "dc:date", "updated":
                 if current?.published == nil || name != "updated" {
                     current?.published = DateParser.parse(value) ?? current?.published
@@ -225,6 +263,10 @@ private nonisolated final class XMLFeedParser: NSObject, XMLParserDelegate {
         } else {
             // Channel-level elements (direct children of channel/feed).
             let parent = stack.dropLast().last ?? ""
+            if name == "url", parent == "image", feed.imageURL == nil {
+                feed.imageURL = value // RSS <channel><image><url>
+                return
+            }
             guard parent == "channel" || parent == "feed" else { return }
             switch name {
             case "title": feed.title = HTMLText.plain(value)
@@ -237,6 +279,33 @@ private nonisolated final class XMLFeedParser: NSObject, XMLParserDelegate {
 }
 
 // MARK: - Helpers
+
+nonisolated enum AudioEnclosure {
+    private static let audioExtensions: Set<String> = ["mp3", "m4a", "m4b", "aac", "ogg", "opus", "wav", "mp4"]
+
+    static func isAudio(type: String?, url: String?) -> Bool {
+        guard let url, !url.isEmpty else { return false }
+        if let type = type?.lowercased(), !type.isEmpty {
+            return type.hasPrefix("audio/")
+        }
+        let ext = URL(string: url)?.pathExtension.lowercased() ?? ""
+        return audioExtensions.contains(ext)
+    }
+}
+
+/// Parses `itunes:duration` values: seconds (`2107`), `mm:ss` or `hh:mm:ss`.
+nonisolated enum DurationParser {
+    static func parse(_ string: String) -> Double? {
+        let parts = string.trimmingCharacters(in: .whitespaces).split(separator: ":")
+        guard (1...3).contains(parts.count) else { return nil }
+        var total = 0.0
+        for part in parts {
+            guard let value = Double(part) else { return nil }
+            total = total * 60 + value
+        }
+        return total > 0 ? total : nil
+    }
+}
 
 nonisolated enum DateParser {
     private static let rfc822Formats = [
