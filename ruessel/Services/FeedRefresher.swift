@@ -77,11 +77,13 @@ actor FeedRefresher {
             if feed.title.isEmpty, !parsed.title.isEmpty { feed.title = parsed.title }
             if feed.siteURL == nil { feed.siteURL = parsed.siteURL }
             if let image = parsed.imageURL { feed.imageURL = image }
-            // Detect podcasts on the first refresh (covers OPML imports).
-            if feed.lastRefreshed == nil, !feed.isPodcast, parsed.isPodcast {
+            // Detect podcasts on every refresh, not just the first: OPML imports carry no flag,
+            // and a feed synced from another device may arrive (or be refreshed) before its
+            // `isPodcast` flag does. Uses the live model value rather than the snapshot.
+            if !feed.isPodcast, parsed.isPodcast {
                 feed.isPodcast = true
-                isPodcast = true
             }
+            isPodcast = feed.isPodcast
             feed.lastRefreshed = .now
             feed.lastError = nil
         }
@@ -180,11 +182,15 @@ actor FeedRefresher {
     /// Episodes are only removed (with their files) once their podcast is unsubscribed.
     private func prune() {
         let cutoff = Date.now.addingTimeInterval(-Self.retention)
-        let subscribed = Set(((try? modelContext.fetch(FetchDescriptor<Feed>())) ?? []).map(\.url))
+        let allFeeds = (try? modelContext.fetch(FetchDescriptor<Feed>())) ?? []
+        let subscribed = Set(allFeeds.map(\.url))
+        // Podcasts store episodes, not articles; leftover articles (e.g. cached before the
+        // podcast flag arrived via sync) are dropped.
+        let podcasts = Set(allFeeds.filter(\.isPodcast).map(\.url))
         let articles = (try? modelContext.fetch(FetchDescriptor<Article>(
             sortBy: [SortDescriptor(\.published, order: .reverse)]))) ?? []
         for (feedURL, feedArticles) in Dictionary(grouping: articles, by: \.feedURL) {
-            let isSubscribed = subscribed.contains(feedURL)
+            let isSubscribed = subscribed.contains(feedURL) && !podcasts.contains(feedURL)
             for (index, article) in feedArticles.enumerated() where !article.isStarred {
                 let keep = isSubscribed && (article.published >= cutoff || index < Self.minimumPerFeed)
                 if !keep { modelContext.delete(article) }
