@@ -27,10 +27,27 @@ enum RefreshInterval: Int, CaseIterable, Identifiable {
     }
 }
 
+/// Where the article list sits relative to the reader (iPad, regular width only).
+enum ArticleListPosition: String, CaseIterable, Identifiable {
+    case leading, trailing
+
+    var id: String { rawValue }
+
+    var label: LocalizedStringKey {
+        switch self {
+        case .leading: "Links"
+        case .trailing: "Rechts"
+        }
+    }
+
+    static let storageKey = "articleListPosition"
+}
+
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @AppStorage(RefreshInterval.storageKey) private var interval = RefreshInterval.defaultValue.rawValue
+    @AppStorage(ArticleListPosition.storageKey) private var listPosition = ArticleListPosition.leading
 
     @State private var isImporting = false
     @State private var isExporting = false
@@ -51,6 +68,19 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
                 #endif
             }
+
+            #if os(iOS)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Section("Darstellung") {
+                    Picker("Artikelliste", selection: $listPosition) {
+                        ForEach(ArticleListPosition.allCases) { option in
+                            Text(option.label).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            #endif
 
             Section("Import & Export") {
                 Button("Abos aus OPML importieren …", systemImage: "square.and.arrow.down") {

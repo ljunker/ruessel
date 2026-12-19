@@ -83,7 +83,8 @@ import BackgroundTasks
         guard interval != .manual else { return }
         let request = BGAppRefreshTaskRequest(identifier: refreshTaskID)
         request.earliestBeginDate = .now.addingTimeInterval(TimeInterval(interval.rawValue * 60))
-        try? BGTaskScheduler.shared.submit(request)
+        // Scheduling is best effort; a failed request just means no background refresh.
+        BGTaskScheduler.shared.submitTaskRequest(request) { _ in }
         #endif
     }
 }
